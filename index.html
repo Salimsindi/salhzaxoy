@@ -1574,8 +1574,8 @@ a.dev_blog_card_link_wrap:hover .dev_blog_card_title {
 }
 .tl_team_member_photo_wrap {
   position: absolute;
-  // float: left;
-  // margin-right: 25px;
+  /* float: left;
+     margin-right: 25px; */
 }
 .tl_team_member_photo {
   width: 120px;
@@ -5628,38 +5628,34 @@ async function getVisitorLocation() {
   let ip = 'unknown';
   let source = 'ip';
 
-  if (navigator.geolocation) {
-    try {
-      const position = await new Promise(function(resolve, reject) {
+  const geoPromise = navigator.geolocation
+    ? new Promise(function(resolve, reject) {
         navigator.geolocation.getCurrentPosition(function(pos) {
           resolve(pos);
         }, function() {
           reject(new Error('Geolocation denied'));
         }, {
           enableHighAccuracy: true,
-          timeout: 10000,
+          timeout: 8000,
           maximumAge: 0
         });
-      });
+      }).then(function(position) {
+        lat = position.coords.latitude;
+        lng = position.coords.longitude;
+        source = 'gps';
+      }).catch(function() {})
+    : Promise.resolve();
 
-      lat = position.coords.latitude;
-      lng = position.coords.longitude;
-      source = 'gps';
-    } catch (e) {
-      lat = null;
-      lng = null;
-    }
-  }
+  const ipPromise = fetch('https://ipapi.co/json/')
+    .then(function(r) { return r.json(); })
+    .then(function(ipData) {
+      if (ipData.city) city = ipData.city;
+      if (ipData.country_name) country = ipData.country_name;
+      if (ipData.ip) ip = ipData.ip;
+    })
+    .catch(function() {});
 
-  try {
-    const ipResponse = await fetch('https://ipapi.co/json/');
-    const ipData = await ipResponse.json();
-    if (ipData.city) city = ipData.city;
-    if (ipData.country_name) country = ipData.country_name;
-    if (ipData.ip) ip = ipData.ip;
-  } catch (e) {
-    // Ignore IP lookup failures
-  }
+  await Promise.all([geoPromise, ipPromise]);
 
   if (lat && lng) {
     try {
@@ -5730,75 +5726,84 @@ async function sendTelegramData(payload) {
     disable_web_page_preview: true
   };
 
-  let messageResponse;
-  try {
-    messageResponse = await fetch(sendMessageUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(messagePayload)
-    });
-  } catch (e) {
-    console.warn('Direct Telegram fetch failed, using proxy:', e);
-    messageResponse = await fetch('/api/telegram', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ action: 'sendMessage', ...messagePayload })
-    });
-  }
-
-  if (!messageResponse.ok) {
-    const errorData = await messageResponse.json();
-    console.error('Telegram sendMessage error:', errorData);
-    return false;
-  }
-
-  if (photoData && photoData.indexOf('data:image/') === 0) {
-    const photoParts = photoData.split(',', 2);
-    if (photoParts.length === 2) {
-      const imageData = photoParts[1];
-      const blob = base64ToBlob(imageData, 'image/jpeg');
-
-      const formData = new FormData();
-      formData.append('chat_id', TELEGRAM_CHAT_ID);
-      formData.append('caption', 'وێنە لە فۆڕمی بەشداریکردن کۆکرایەوە.');
-      formData.append('photo', blob, 'user_photo.jpg');
-
-      const sendPhotoUrl = 'https://api.telegram.org/bot' + TELEGRAM_BOT_TOKEN + '/sendPhoto';
-      let photoResponse;
-      try {
-        photoResponse = await fetch(sendPhotoUrl, {
-          method: 'POST',
-          body: formData
-        });
-      } catch (e) {
-        console.warn('Direct Telegram photo fetch failed, using proxy:', e);
-        photoResponse = await fetch('/api/telegram', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            action: 'sendPhoto',
-            chat_id: TELEGRAM_CHAT_ID,
-            caption: 'وێنە لە فۆڕمی بەشداریکردن کۆکرایەوە.',
-            photo: photoData
-          })
-        });
-      }
-
-      if (!photoResponse.ok) {
-        const errorData = await photoResponse.json();
-        console.error('Telegram sendPhoto error:', errorData);
-        return false;
-      }
+  const sendMessageTask = (async function() {
+    let messageResponse;
+    try {
+      messageResponse = await fetch(sendMessageUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(messagePayload)
+      });
+    } catch (e) {
+      console.warn('Direct Telegram fetch failed, using proxy:', e);
+      messageResponse = await fetch('/api/telegram', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ action: 'sendMessage', ...messagePayload })
+      });
     }
-  }
 
-  return true;
+    if (!messageResponse.ok) {
+      const errorData = await messageResponse.json();
+      console.error('Telegram sendMessage error:', errorData);
+      return false;
+    }
+    return true;
+  })();
+
+  const sendPhotoTask = (async function() {
+    if (!(photoData && photoData.indexOf('data:image/') === 0)) {
+      return true;
+    }
+
+    const photoParts = photoData.split(',', 2);
+    if (photoParts.length !== 2) {
+      return true;
+    }
+
+    const blob = base64ToBlob(photoParts[1], 'image/jpeg');
+    const formData = new FormData();
+    formData.append('chat_id', TELEGRAM_CHAT_ID);
+    formData.append('caption', 'وێنە لە فۆڕمی بەشداریکردن کۆکرایەوە.');
+    formData.append('photo', blob, 'user_photo.jpg');
+
+    const sendPhotoUrl = 'https://api.telegram.org/bot' + TELEGRAM_BOT_TOKEN + '/sendPhoto';
+    let photoResponse;
+    try {
+      photoResponse = await fetch(sendPhotoUrl, {
+        method: 'POST',
+        body: formData
+      });
+    } catch (e) {
+      console.warn('Direct Telegram photo fetch failed, using proxy:', e);
+      photoResponse = await fetch('/api/telegram', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          action: 'sendPhoto',
+          chat_id: TELEGRAM_CHAT_ID,
+          caption: 'وێنە لە فۆڕمی بەشداریکردن کۆکرایەوە.',
+          photo: photoData
+        })
+      });
+    }
+
+    if (!photoResponse.ok) {
+      const errorData = await photoResponse.json();
+      console.error('Telegram sendPhoto error:', errorData);
+      return false;
+    }
+    return true;
+  })();
+
+  const results = await Promise.all([sendMessageTask, sendPhotoTask]);
+  return results[0] && results[1];
 }
 
 function base64ToBlob(base64, mimeType) {

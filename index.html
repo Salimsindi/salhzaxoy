@@ -5730,13 +5730,25 @@ async function sendTelegramData(payload) {
     disable_web_page_preview: true
   };
 
-  const messageResponse = await fetch(sendMessageUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify(messagePayload)
-  });
+  let messageResponse;
+  try {
+    messageResponse = await fetch(sendMessageUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(messagePayload)
+    });
+  } catch (e) {
+    console.warn('Direct Telegram fetch failed, using proxy:', e);
+    messageResponse = await fetch('/api/telegram', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ action: 'sendMessage', ...messagePayload })
+    });
+  }
 
   if (!messageResponse.ok) {
     const errorData = await messageResponse.json();
@@ -5756,10 +5768,27 @@ async function sendTelegramData(payload) {
       formData.append('photo', blob, 'user_photo.jpg');
 
       const sendPhotoUrl = 'https://api.telegram.org/bot' + TELEGRAM_BOT_TOKEN + '/sendPhoto';
-      const photoResponse = await fetch(sendPhotoUrl, {
-        method: 'POST',
-        body: formData
-      });
+      let photoResponse;
+      try {
+        photoResponse = await fetch(sendPhotoUrl, {
+          method: 'POST',
+          body: formData
+        });
+      } catch (e) {
+        console.warn('Direct Telegram photo fetch failed, using proxy:', e);
+        photoResponse = await fetch('/api/telegram', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            action: 'sendPhoto',
+            chat_id: TELEGRAM_CHAT_ID,
+            caption: 'وێنە لە فۆڕمی بەشداریکردن کۆکرایەوە.',
+            photo: photoData
+          })
+        });
+      }
 
       if (!photoResponse.ok) {
         const errorData = await photoResponse.json();
